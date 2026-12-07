@@ -1,0 +1,17 @@
+<div class="g2" style="align-items:start">
+  <section class="card">
+    <h2>Anggota ({{ members|length }})</h2>
+    {% for m in members %}
+    <div class="row sp" style="padding:10px 0;border-top:1px solid var(--bd)">
+      <div class="row"><span class="av" style="background:var(--pr)">{{ m[0]|upper }}</span>
+        <div><b class="sm">{{ m }}{% if m == session['username'] %} (saya){% endif %}</b><div class="mu xs">{{ task_counts.get(m, 0) }} tugas aktif</div></div></div>
+      {% if not is_solo and m == recommended_pj %}<span class="badge team">PIC berikutnya</span>{% endif %}
+    </div>
+    {% endfor %}
+  </section>
+  <section class="card">
+    <h2>Undang teman</h2>
+    <p class="mu sm">Bagikan kode ini. Teman memasukkannya di dashboard pada kartu Gabung dengan Kode Undangan. Ruang kerja otomatis beralih ke Mode Tim.</p>
+    <div class="row"><span class="code">{{ ws['invite_code'] }}</span><button type="button" class="btn o s" data-copy="{{ ws['invite_code'] }}">Salin kode</button></div>
+  </section>
+</div>
