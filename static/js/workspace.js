@@ -5,13 +5,12 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const COLORS = ['#7C72FF', '#E5566D', '#E0A030', '#17A673', '#0EA5E9', '#B76DF0'];
+  const COLORS = ['#2F7BEF', '#E5566D', '#E0A030', '#17A673', '#7C72FF', '#0EA5E9'];
   const color = u => COLORS[Math.max(0, W.members.indexOf(u)) % COLORS.length];
   const t2m = t => { const p = String(t).split(':'); return (+p[0]) * 60 + (+p[1] || 0); };
   const m2t = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
   const DAY_START = 7 * 60, DAY_END = 22 * 60;
   const todayIdx = (new Date().getDay() + 6) % 7;
-  const avatar = u => `<span class="av" style="background:${color(u)}">${esc(u[0].toUpperCase())}</span>`;
 
   let sel = new Set(W.members), commonOn = false, pick = null;
 
@@ -59,7 +58,7 @@
   }
   const dur = m => { const h = Math.floor(m / 60), r = m % 60; return h && r ? `${h}j ${r}m` : h ? `${h} jam` : `${r} menit`; };
 
-  /* ---------- proportional timeline layout helper ---------- */
+  /* ---------- overlap layout helper for calendar blocks ---------- */
   function layoutDayEvents(items) {
     const sorted = [...items].sort((a, b) => t2m(a.start_time) - t2m(b.start_time) || t2m(a.end_time) - t2m(b.end_time));
     const placed = [];
@@ -95,7 +94,7 @@
     return placed;
   }
 
-  /* ---------- Google Calendar + summary (kept from the original UI) ---------- */
+  /* ---------- Google Calendar + summary ---------- */
   function openGoogleCalendar(label) {
     const title = encodeURIComponent(W.isSolo ? `Sesi Fokus / Belajar — ${W.name}` : `Rapat Tim — ${W.name}`);
     const details = encodeURIComponent(`Waktu pilihan: ${label}\nPeserta: ${W.members.join(', ')}\nDibuat melalui sela.id`);
@@ -132,80 +131,76 @@
   function teamAvail() {
     const users = W.members.filter(u => sel.has(u));
     const visibleScheds = W.schedules.filter(s => sel.has(s.username));
+    const showOwner = users.length > 1;
 
-    let rangeStart = 8 * 60, rangeEnd = 16 * 60;
-    let pxPerHour = 28;
+    let startHr = 8, endHr = 17, pxPerHour = 48;
     if (visibleScheds.length) {
       const starts = visibleScheds.map(s => t2m(s.start_time)).filter(v => v >= 0);
       const ends = visibleScheds.map(s => t2m(s.end_time)).filter(v => v > 0);
-      rangeStart = Math.max(0, Math.min(8 * 60, Math.floor(Math.min(...starts) / 60) * 60));
-      rangeEnd = Math.min(24 * 60, Math.max(17 * 60, Math.ceil(Math.max(...ends) / 60) * 60));
-      if (rangeEnd <= rangeStart) rangeEnd = Math.min(24 * 60, rangeStart + 120);
-      pxPerHour = users.length > 1 ? 36 : 44;
+      startHr = Math.max(0, Math.min(8, Math.floor(Math.min(...starts) / 60)));
+      endHr = Math.min(24, Math.max(17, Math.ceil(Math.max(...ends) / 60)));
+      if (endHr <= startHr) endHr = Math.min(24, startHr + 2);
+    } else {
+      startHr = 8; endHr = 16; pxPerHour = 36;
     }
 
-    const startHr = Math.floor(rangeStart / 60);
-    const endHr = Math.ceil(rangeEnd / 60);
+    const rangeStart = startHr * 60;
+    const rangeEnd = endHr * 60;
     const totalHours = endHr - startHr;
     const pxPerMin = pxPerHour / 60;
-    const tlHeight = totalHours * pxPerHour;
+    const bodyHeight = totalHours * pxPerHour;
+    const commonSlots = commonOn && users.length ? commonFree() : [];
 
     let axisHtml = '';
     for (let hr = startHr; hr <= endHr; hr++) {
       const y = (hr - startHr) * pxPerHour;
-      axisHtml += `<span class="tl-hr" style="top:${y}px">${String(hr).padStart(2, '0')}:00</span>`;
+      axisHtml += `<span class="cal-tl-hr" style="top:${y}px">${String(hr).padStart(2, '0')}:00</span>`;
     }
 
     let h = `<div class="row sp"><h3>${W.isSolo ? 'Jadwal Saya' : 'Ketersediaan Tim'}</h3><div class="row">` +
       W.members.map(u => `<button type="button" class="chip ${sel.has(u) ? 'on' : ''}" data-chip="${esc(u)}"><i class="dot" style="background:${color(u)}"></i>${esc(u)}</button>`).join('') +
       `<button type="button" class="chip" data-select-all>Semua</button></div></div>`;
-    h += `<div class="ta"><div class="tah"></div>` + W.days.map((d, i) => `<div class="tah ${i === todayIdx ? 'today' : ''}">${d.slice(0, 3)}</div>`).join('');
 
-    if (commonOn && users.length > 1) {
-      h += `<div class="tam"><b class="sm" style="color:var(--okt)">Semua kosong</b></div>`;
-      const c = commonFree();
-      W.days.forEach(d => { h += `<div class="tac">` + c.map((r, i) => r.day === d ? `<button type="button" class="tb free ${pick === i ? 'sel' : ''}" data-pick="${i}"><b>${m2t(r.s)}–${m2t(r.e)}</b></button>` : '').join('') + `</div>`; });
-    }
-
-    users.forEach(u => {
-      h += `<div class="tam-tl"><div class="tam-user">${avatar(u)}<b class="sm">${esc(u)}${u === W.me ? ' (saya)' : ''}</b></div><div class="tl-axis" style="height:${tlHeight}px">${axisHtml}</div></div>`;
-      const userSet = new Set([u]);
+    if (!users.length) {
+      h += `<div class="empty">Pilih minimal satu anggota.</div>`;
+    } else {
+      h += `<div class="cal-tl"><div class="cal-tl-head"><div class="cal-tl-corner"></div>` +
+        W.days.map((d, i) => `<div class="cal-tl-day ${i === todayIdx ? 'today' : ''}"><span>${d.slice(0, 3)}</span></div>`).join('') +
+        `</div><div class="cal-tl-body" style="height:${bodyHeight}px"><div class="cal-tl-axis">${axisHtml}</div>`;
 
       W.days.forEach(d => {
-        const dayItems = W.schedules.filter(s => s.username === u && s.day === d);
+        const dayItems = visibleScheds.filter(s => s.day === d);
         const placed = layoutDayEvents(dayItems);
-        const busyIv = merged(d, userSet, rangeStart, rangeEnd);
 
-        let gapHtml = '';
-        for (let i = 0; i < busyIv.length - 1; i++) {
-          const gStart = busyIv[i][1], gEnd = busyIv[i + 1][0];
-          if (gEnd - gStart >= 15) {
-            const top = (gStart - rangeStart) * pxPerMin;
-            const height = (gEnd - gStart) * pxPerMin;
-            const gLabel = `${m2t(gStart)}–${m2t(gEnd)}`;
-            gapHtml += `<div class="tb-gap" style="top:${top + 1}px;height:${Math.max(10, height - 2)}px" title="Jeda kosong ${gLabel} (${dur(gEnd - gStart)})">${height >= 20 ? `<span>${gLabel}</span>` : ''}</div>`;
-          }
-        }
-
-        const evHtml = placed.map(ev => {
-          const clampedS = Math.max(rangeStart, ev.s);
-          const clampedE = Math.min(rangeEnd, ev.e);
-          if (clampedE <= clampedS) return '';
-          const top = (clampedS - rangeStart) * pxPerMin;
-          const rawH = (clampedE - clampedS) * pxPerMin;
-          const height = Math.max(18, rawH - 2);
-          const leftPct = (ev.lane / ev.cols) * 100;
-          const widthPct = 100 / ev.cols;
-          const compact = height < 31 ? ' compact' : '';
-          const tip = `${ev.item.activity} (${ev.item.start_time}–${ev.item.end_time})`;
-          return `<div class="tb tb-abs${compact}" style="--c:${color(u)};top:${top + 1}px;height:${height}px;left:calc(${leftPct}% + 2px);width:calc(${widthPct}% - 4px)" title="${esc(tip)}"><b>${esc(ev.item.activity)}</b><span>${ev.item.start_time}–${ev.item.end_time}</span></div>`;
+        const freeHtml = commonSlots.map((r, i) => {
+          if (r.day !== d) return '';
+          const fs = Math.max(rangeStart, r.s), fe = Math.min(rangeEnd, r.e);
+          if (fe - fs < 15) return '';
+          const top = (fs - rangeStart) * pxPerMin;
+          const height = Math.max(18, (fe - fs) * pxPerMin - 2);
+          return `<button type="button" class="cal-tl-free ${pick === i ? 'sel' : ''}" data-pick="${i}" style="top:${top + 1}px;height:${height}px" title="Waktu kosong ${m2t(r.s)}–${m2t(r.e)} (${dur(r.e - r.s)})"><span>${m2t(r.s)}–${m2t(r.e)}</span></button>`;
         }).join('');
 
-        h += `<div class="tac-tl"><div class="tl-inner" style="height:${tlHeight}px;--hr:${pxPerHour}px">${gapHtml}${evHtml}</div></div>`;
-      });
-    });
+        const evHtml = placed.map(ev => {
+          const cs = Math.max(rangeStart, ev.s), ce = Math.min(rangeEnd, ev.e);
+          if (ce <= cs) return '';
+          const top = (cs - rangeStart) * pxPerMin;
+          const height = Math.max(22, (ce - cs) * pxPerMin - 3);
+          const leftPct = (ev.lane / ev.cols) * 100;
+          const widthPct = 100 / ev.cols;
+          const compact = height < 34 ? ' compact' : '';
+          const c = color(ev.item.username);
+          const tip = `${ev.item.activity} (${ev.item.start_time}–${ev.item.end_time}) — ${ev.item.username}`;
+          return `<div class="cal-tl-ev${compact}" style="--c:${c};top:${top + 1}px;height:${height}px;left:calc(${leftPct}% + 3px);width:calc(${widthPct}% - 6px)" title="${esc(tip)}">` +
+            `<b>${esc(ev.item.activity)}</b><span>${ev.item.start_time}–${ev.item.end_time}${showOwner ? ' · ' + esc(ev.item.username) : ''}</span></div>`;
+        }).join('');
 
-    h += `</div>`; if (!users.length) h += `<div class="empty">Pilih minimal satu anggota.</div>`;
+        h += `<div class="cal-tl-col" style="--hr:${pxPerHour}px">${freeHtml}${evHtml}</div>`;
+      });
+
+      h += `</div></div>`;
+    }
+
     $('#teamAvail').innerHTML = h;
     $$('#teamAvail [data-chip]').forEach(b => b.addEventListener('click', () => { const u = b.dataset.chip; sel.has(u) ? sel.delete(u) : sel.add(u); pick = null; renderAll(); }));
     $$('#teamAvail [data-select-all]').forEach(b => b.addEventListener('click', selectAll));

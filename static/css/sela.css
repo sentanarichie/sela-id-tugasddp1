@@ -145,3 +145,24 @@ body.ws{--bg:#EEF1F6;--pr:#2F7BEF;--sf2:#F1F4F9;--bd:#E2E7EF;--ev:#2F7BEF}
 .wcard .grad{height:96px;border-radius:12px;margin-bottom:12px;display:flex;align-items:flex-end;padding:12px;color:#fff;font-weight:800;font-size:28px}
 .fl .pw{display:block}.fl .pw button{top:50%;transform:translateY(-50%);right:10px}
 a.nv{text-decoration:none;color:var(--tx)}.pickrow{flex-wrap:nowrap;justify-content:space-between}.pickrow .chip{min-width:0}
+/* ===== Kalender Grid Mingguan Proporsional pada Ringkasan ===== */
+.ov{height:auto;min-height:100%;grid-template-rows:auto auto}
+.ov>.pc:first-child{padding:14px 18px 18px;overflow-x:auto;overflow-y:visible}
+.cal-tl{margin-top:12px;min-width:740px}
+.cal-tl-head,.cal-tl-body{display:grid;grid-template-columns:56px repeat(7,minmax(94px,1fr))}
+.cal-tl-head{border-bottom:1px solid var(--bd);padding-bottom:8px}
+.cal-tl-day{text-align:center;font-size:13px;font-weight:600;color:var(--mu)}
+.cal-tl-day.today span{background:#E3EEFE;color:var(--pr);padding:3px 10px;border-radius:999px;font-weight:700}
+.cal-tl-body{position:relative;margin-top:8px;margin-bottom:8px}
+.cal-tl-axis{position:relative;border-right:1px solid var(--bd)}
+.cal-tl-hr{position:absolute;right:10px;transform:translateY(-50%);font-size:11px;line-height:1;color:var(--mu);font-variant-numeric:tabular-nums;white-space:nowrap}
+.cal-tl-col{position:relative;border-right:1px solid var(--bd);border-top:1px solid var(--bd);border-bottom:1px solid var(--bd);background-image:repeating-linear-gradient(to bottom,transparent 0 calc(var(--hr) - 1px),color-mix(in srgb,var(--bd) 85%,transparent) calc(var(--hr) - 1px) var(--hr))}
+.cal-tl-col:last-child{border-right:0}
+.cal-tl-ev{position:absolute;box-sizing:border-box;z-index:2;border-radius:8px;border:1px solid color-mix(in srgb,var(--c) 32%,transparent);border-left:3.5px solid var(--c);background:color-mix(in srgb,var(--c) 14%,var(--sf));padding:4px 7px;display:flex;flex-direction:column;justify-content:center;gap:1px;overflow:hidden;box-shadow:0 1px 2px rgba(15,23,42,.04);transition:transform .12s,box-shadow .12s}
+.cal-tl-ev:hover{z-index:4;box-shadow:0 4px 12px rgba(15,23,42,.12);transform:translateY(-1px)}
+.cal-tl-ev b{font-size:11.5px;font-weight:700;line-height:1.2;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-tl-ev span{font-size:10px;line-height:1.2;color:var(--mu);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-tl-ev.compact{flex-direction:row;align-items:center;justify-content:flex-start;gap:5px;padding:1px 6px}
+.cal-tl-free{position:absolute;left:3px;right:3px;z-index:1;border-radius:8px;border:1.5px dashed #17A673;background:rgba(23,166,115,.12);color:var(--okt);font:600 10.5px/1.2 inherit;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:2px 4px;overflow:hidden}
+.cal-tl-free:hover,.cal-tl-free.sel{background:rgba(23,166,115,.22);border-style:solid;box-shadow:inset 0 0 0 1px #17A673}
+.cal-tl-free span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
