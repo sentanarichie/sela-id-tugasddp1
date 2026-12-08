@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}sela.id{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/sela.css') }}">
+</head>
+<body class="{% block body_class %}dark{% endblock %}">
+{% block content %}{% endblock %}
+<div class="sela-toasts" id="toasts" role="status" aria-live="polite"></div>
+<script>window.SELA_FLASH = {{ get_flashed_messages(with_categories=true)|tojson }};</script>
+<script src="{{ url_for('static', filename='js/sela.js') }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

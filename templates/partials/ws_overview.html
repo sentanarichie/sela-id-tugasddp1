@@ -1,0 +1,24 @@
+<div class="ov">
+  <section class="pc"><div id="teamAvail"></div></section>
+  <div class="ov-b">
+    <section class="pc">
+      <div class="row sp"><h3>Tugas</h3><button type="button" class="chip" data-nav-link="tasks">Buka</button></div>
+      {% for val, label, bg in [('To-Do','Belum Mulai','var(--sf2)'),('In Progress','Dikerjakan','var(--wp)'),('Done','Selesai','var(--ok)')] %}
+      {% set grp = tasks|selectattr('status', 'equalto', val)|list %}
+      <div class="tg" style="background:{{ bg }}"><b class="xs">{{ label }} ({{ grp|length }})</b>
+        {% for t in grp[:2] %}<div class="tt">{{ t['title'] }}</div>{% else %}<div class="tt mu">Belum ada</div>{% endfor %}
+      </div>
+      {% endfor %}
+    </section>
+    <section class="pc"><h3>Waktu Kosong Bersama</h3><div id="commonCard"></div></section>
+    <section class="pc">
+      <h3>Minggu ini</h3>
+      <div class="ms"><span>Total jadwal sibuk</span><b>{{ weekly_stats['busy_label'] }}</b></div>
+      <div class="mu xs">Terpadat: {{ weekly_stats['busiest_day'] }} · Terluang: {{ weekly_stats['lightest_day'] }}</div>
+      <div class="ms"><span>Total waktu kosong</span><b>{{ weekly_stats['free_label'] }}</b></div>
+      {% if not is_solo %}<div class="ms"><span>Rekomendasi PIC</span><b>{{ recommended_pj or '-' }}</b></div>{% endif %}
+      <div class="ms"><span>Progres tugas</span><b>{{ done_count }}/{{ tasks|length }}</b></div>
+      <div class="bar"><i style="width:{{ (done_count / tasks|length * 100)|round|int if tasks else 0 }}%"></i></div>
+    </section>
+  </div>
+</div>

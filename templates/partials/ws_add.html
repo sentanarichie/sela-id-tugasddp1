@@ -1,0 +1,56 @@
+<div class="g2" style="align-items:start">
+  <section class="card">
+    <h2>Tambah Jadwal Sibuk</h2>
+    <div class="tabs" role="tablist">
+      <button type="button" class="on" data-add-tab="image">Unggah Gambar</button>
+      <button type="button" data-add-tab="text">Tempel Teks</button>
+      <button type="button" data-add-tab="manual">Manual</button>
+    </div>
+    <form method="post" enctype="multipart/form-data" data-add-pane="image" data-loading="Memindai gambar...">
+      <input type="hidden" name="form_type" value="add_schedule_image">
+      <p class="mu sm">Unggah screenshot kalender atau jadwal. Sela AI (Gemini) akan memindainya.</p>
+      <input type="file" name="schedule_image" accept="image/*" id="schedImg" required>
+      <img id="schedPreview" class="preview" alt="Pratinjau jadwal" hidden>
+      <div class="row" style="margin-top:10px"><button type="submit" class="btn">Analisis Jadwal</button>
+        <button type="button" class="btn o" id="clearImg" hidden>Hapus gambar</button></div>
+    </form>
+    <form method="post" data-add-pane="text" data-loading="Memproses..." hidden>
+      <input type="hidden" name="form_type" value="add_schedule_text">
+      <textarea name="raw_schedule" rows="5" required placeholder="Senin: Kuliah 08:00-10:00&#10;Selasa: Rapat 13:00-15:00"></textarea>
+      <button type="submit" class="btn">Tambah Jadwal</button>
+    </form>
+    <form method="post" data-add-pane="manual" data-loading="Menyimpan..." hidden>
+      <input type="hidden" name="form_type" value="add_schedule_manual">
+      <input type="text" name="activity" placeholder="Nama kegiatan, contoh: Rapat Klien" required>
+      <select name="day">{% for d in days %}<option value="{{ d }}">{{ d }}</option>{% endfor %}</select>
+      <div class="g2" style="gap:10px">
+        <label class="sm mu">Mulai<input type="time" name="start_time" required></label>
+        <label class="sm mu">Selesai<input type="time" name="end_time" required></label>
+      </div>
+      <button type="submit" class="btn">Simpan</button>
+    </form>
+  </section>
+
+  <section class="card mylist">
+    {% set my_scheds = schedules|selectattr('username', 'equalto', session['username'])|list %}
+    <div class="row sp"><h2 style="margin:0">Jadwal Saya ({{ my_scheds|length }})</h2>
+      {% if my_scheds %}
+      <form method="post" data-confirm="Hapus semua jadwal Anda di ruang kerja ini?">
+        <input type="hidden" name="form_type" value="clear_my_schedules">
+        <button type="submit" class="btn d s">Hapus semua</button>
+      </form>{% endif %}
+    </div>
+    <div class="slot-list">
+      {% for s in my_scheds %}
+      <div class="slot-item">
+        <div><b class="sm">{{ s['day'] }}, {{ s['start_time'] }}–{{ s['end_time'] }}</b><div class="mu xs">{{ s['activity'] }}</div></div>
+        <form method="post" data-confirm="Hapus jadwal ini?">
+          <input type="hidden" name="form_type" value="delete_schedule">
+          <input type="hidden" name="sched_id" value="{{ s['id'] }}">
+          <button type="submit" class="btn o s">Hapus</button>
+        </form>
+      </div>
+      {% else %}<div class="empty sm">Belum ada jadwal. Tambahkan lewat form di samping.</div>{% endfor %}
+    </div>
+  </section>
+</div>
