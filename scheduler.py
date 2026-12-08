@@ -109,10 +109,25 @@ def _extract_schedule_list(raw_text):
         for item in data:
             if not isinstance(item, dict):
                 continue
-            day = normalize_day(item.get("day", ""))
-            s_time = normalize_time(item.get("start_time", ""))
-            e_time = normalize_time(item.get("end_time", ""))
-            act = str(item.get("activity", "Jadwal")).strip() or "Jadwal"
+            raw_day = item.get("day") or item.get("hari") or ""
+            raw_start = item.get("start_time") or item.get("start") or item.get("mulai") or ""
+            raw_end = item.get("end_time") or item.get("end") or item.get("selesai") or ""
+            if (not raw_start or not raw_end) and item.get("time"):
+                t_parts = re.split(r"\s*[-–—]\s*", str(item.get("time")))
+                if len(t_parts) == 2:
+                    raw_start, raw_end = t_parts[0], t_parts[1]
+
+            day = normalize_day(raw_day)
+            s_time = normalize_time(raw_start)
+            e_time = normalize_time(raw_end)
+            act = str(
+                item.get("activity")
+                or item.get("title")
+                or item.get("mata_kuliah")
+                or item.get("kegiatan")
+                or "Jadwal"
+            ).strip() or "Jadwal"
+
             if day in DAYS and s_time and e_time and time_to_minutes(s_time) < time_to_minutes(e_time):
                 valid_items.append({
                     "day": day,
@@ -127,20 +142,33 @@ def _call_gemini_json(api_key, contents):
     client = genai.Client(api_key=api_key)
     last_error = None
     for model_name in GEMINI_MODELS:
-        try:
-            response = client.models.generate_content(
-                model=model_name,
-                contents=contents,
-                config=types.GenerateContentConfig(
+        configs = []
+        if "2.5" in model_name and hasattr(types, "ThinkingConfig"):
+            configs.append(
+                types.GenerateContentConfig(
                     response_mime_type="application/json",
                     temperature=0.1,
-                ),
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                )
             )
-            if response and response.text:
-                return response.text
-        except Exception as e:
-            last_error = e
-            continue
+        configs.append(
+            types.GenerateContentConfig(
+                response_mime_type="application/json",
+                temperature=0.1,
+            )
+        )
+        for cfg in configs:
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=cfg,
+                )
+                if response and response.text:
+                    return response.text
+            except Exception as e:
+                last_error = e
+                continue
     if last_error:
         raise last_error
     return "[]"
@@ -248,20 +276,20 @@ def parse_schedule_text(raw_text):
 def parse_schedule_image_ai(image_bytes, mime_type="image/png"):
     api_key = _get_api_key()
     if not api_key:
-        raise RuntimeError("API Key tidak ditemukan. Pastikan GEMINI_API_KEY sudah diisi di file .env")
+        raise RuntimeError("API Key tidak ditemukan. Pastikan GEMINI_API_KEY sudah diisi di file .env server.")
 
     actual_mime = detect_image_mime(image_bytes, mime_type)
     prompt = """
     Ekstrak SELURUH kotak jadwal kuliah atau agenda yang terlihat pada gambar tabel/kalender ini (termasuk blok yang berukuran pendek).
     Kembalikan HANYA array JSON valid tanpa teks tambahan, dengan format persis seperti ini:
     [
-      {"day": "Senin", "start_time": "08:00", "end_time": "10:30", "activity": "PSD"}
+      {"day": "Senin", "start_time": "08:00", "end_time": "09:40", "activity": "MPK Agama (A6.01)"}
     ]
     Aturan wajib:
     - "day" wajib salah satu dari: Senin, Selasa, Rabu, Kamis, Jumat, Sabtu, Minggu (cocokkan dengan kolom harinya).
-    - "start_time" dan "end_time" wajib format 24 jam HH:MM dengan titik dua (contoh: 08:00, 11:50, 14:40).
-    - Jika teks jam di dalam blok jadwal terpotong atau tidak tertulis, perkirakan jam mulai dan jam selesainya secara akurat dari posisi garis sumbu jam di sisi kiri tabel.
-    - Baca setiap kolom hari dari kiri ke kanan (Senin sampai Minggu) dan pastikan tidak ada blok warna yang terlewat.
+    - "start_time" dan "end_time" wajib format 24 jam HH:MM dengan titik dua (contoh: 08:00, 11:50, 14:50).
+    - Untuk "activity", tulis nama mata kuliah/kegiatan diikuti kode ruangan dalam tanda kurung jika ada (contoh: "MPK Agama (A6.01)" atau "Kalkulus 1 D (A2.54)").
+    - Baca setiap kolom hari dari kiri ke kanan (Senin sampai Minggu) dan pastikan tidak ada kotak jadwal yang terlewat.
     - Jika gambar sama sekali tidak berisi jadwal, kembalikan [].
     """
 
