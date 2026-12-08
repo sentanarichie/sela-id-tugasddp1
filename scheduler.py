@@ -15,7 +15,7 @@ DAYS = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]
 HOURS = list(range(7, 22))  # 07:00 - 21:00
 DAY_START_MINS = 7 * 60     # 07:00
 DAY_END_MINS = 22 * 60      # 22:00
-GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"]
+GEMINI_MODELS = ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-flash-latest"]
 
 DAY_MAP = {
     "senin": "Senin", "sen": "Senin", "monday": "Senin", "mon": "Senin",
@@ -35,7 +35,6 @@ def _get_api_key():
     if cleaned:
         return cleaned
 
-    # Fallback jika .env memiliki baris baru di dalam tanda kutip
     if os.path.exists(ENV_PATH):
         try:
             with open(ENV_PATH, "r", encoding="utf-8") as f:
@@ -154,6 +153,41 @@ def _extract_schedule_list(raw_text):
     return valid_items
 
 
+def _discover_flash_models(encoded_key):
+    """Mencari model Gemini Flash yang aktif secara otomatis jika daftar bawaan berubah."""
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models?key={encoded_key}"
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        found = []
+        for m in data.get("models") or []:
+            methods = m.get("supportedGenerationMethods") or []
+            name = str(m.get("name", "")).replace("models/", "")
+            if "generateContent" in methods and "flash" in name.lower():
+                found.append(name)
+        return sorted(found, reverse=True)
+    except Exception:
+        return []
+
+
+def _send_generate_request(model_name, encoded_key, payload):
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={encoded_key}"
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+    candidates = body.get("candidates") or []
+    if candidates:
+        c_parts = candidates[0].get("content", {}).get("parts") or []
+        return "".join(p.get("text", "") for p in c_parts).strip()
+    return ""
+
+
 def _call_gemini_json(api_key, prompt, image_bytes=None, mime_type="image/jpeg"):
     parts = []
     if image_bytes:
@@ -165,52 +199,44 @@ def _call_gemini_json(api_key, prompt, image_bytes=None, mime_type="image/jpeg")
         })
     parts.append({"text": prompt})
 
-    last_error = None
-    encoded_key = urllib.parse.quote(api_key, safe="")
-
-    for model_name in GEMINI_MODELS:
-        gen_configs = []
-        if "2.5" in model_name:
-            gen_configs.append({
-                "responseMimeType": "application/json",
-                "temperature": 0.1,
-                "thinkingConfig": {"thinkingBudget": 0},
-            })
-        gen_configs.append({
+    payload = json.dumps({
+        "contents": [{"parts": parts}],
+        "generationConfig": {
             "responseMimeType": "application/json",
             "temperature": 0.1,
-        })
+        },
+    }).encode("utf-8")
 
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={encoded_key}"
-        for gen_cfg in gen_configs:
-            payload = json.dumps({
-                "contents": [{"parts": parts}],
-                "generationConfig": gen_cfg,
-            }).encode("utf-8")
-            req = urllib.request.Request(
-                url,
-                data=payload,
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
+    encoded_key = urllib.parse.quote(api_key, safe="")
+    tried = set()
+    last_error = None
+
+    for model_name in GEMINI_MODELS:
+        tried.add(model_name)
+        try:
+            text_out = _send_generate_request(model_name, encoded_key, payload)
+            if text_out:
+                return text_out
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="ignore")
             try:
-                with urllib.request.urlopen(req, timeout=30) as resp:
-                    body = json.loads(resp.read().decode("utf-8"))
-                candidates = body.get("candidates") or []
-                if candidates:
-                    c_parts = candidates[0].get("content", {}).get("parts") or []
-                    text_out = "".join(p.get("text", "") for p in c_parts).strip()
-                    if text_out:
-                        return text_out
-            except urllib.error.HTTPError as e:
-                err_body = e.read().decode("utf-8", errors="ignore")
-                try:
-                    err_msg = json.loads(err_body).get("error", {}).get("message", err_body)
-                except Exception:
-                    err_msg = err_body or str(e)
-                last_error = RuntimeError(f"HTTP {e.code}: {err_msg}")
-            except Exception as e:
-                last_error = e
+                err_msg = json.loads(err_body).get("error", {}).get("message", err_body)
+            except Exception:
+                err_msg = err_body or str(e)
+            last_error = RuntimeError(f"HTTP {e.code}: {err_msg}")
+        except Exception as e:
+            last_error = e
+
+    # Jika semua model bawaan tidak tersedia, cari model Flash aktif secara otomatis
+    for model_name in _discover_flash_models(encoded_key):
+        if model_name in tried:
+            continue
+        try:
+            text_out = _send_generate_request(model_name, encoded_key, payload)
+            if text_out:
+                return text_out
+        except Exception as e:
+            last_error = e
 
     if last_error:
         raise last_error
