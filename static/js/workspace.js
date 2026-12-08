@@ -58,6 +58,19 @@
   }
   const dur = m => { const h = Math.floor(m / 60), r = m % 60; return h && r ? `${h}j ${r}m` : h ? `${h} jam` : `${r} menit`; };
 
+  /* ---------- split activity text at opening parenthesis ---------- */
+  function splitActivity(act) {
+    const str = String(act || '').trim();
+    const idx = str.indexOf('(');
+    if (idx > 0) {
+      return {
+        title: str.slice(0, idx).trim(),
+        detail: str.slice(idx).trim()
+      };
+    }
+    return { title: str, detail: '' };
+  }
+
   /* ---------- overlap layout helper for calendar blocks ---------- */
   function layoutDayEvents(items) {
     const sorted = [...items].sort((a, b) => t2m(a.start_time) - t2m(b.start_time) || t2m(a.end_time) - t2m(b.end_time));
@@ -95,11 +108,35 @@
   }
 
   /* ---------- Google Calendar + summary ---------- */
-  function openGoogleCalendar(label) {
+  function openGoogleCalendar(dayOrLabel, startMins, endMins) {
+    let day = dayOrLabel, s = startMins, e = endMins;
+    if (typeof s !== 'number' || typeof e !== 'number') {
+      const m = String(dayOrLabel).match(/([A-Za-z']+)[,\s]+(\d{1,2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2})/);
+      if (m) { day = m[1]; s = t2m(m[2]); e = t2m(m[3]); }
+    }
+    const label = (typeof s === 'number' && typeof e === 'number') ? `${day}, ${m2t(s)}–${m2t(e)}` : String(dayOrLabel);
     const title = encodeURIComponent(W.isSolo ? `Sesi Fokus / Belajar — ${W.name}` : `Rapat Tim — ${W.name}`);
     const details = encodeURIComponent(`Waktu pilihan: ${label}\nPeserta: ${W.members.join(', ')}\nDibuat melalui sela.id`);
-    window.open(`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&details=${details}`, '_blank');
+
+    let dateQuery = '';
+    const targetIdx = W.days.indexOf(day);
+    if (targetIdx !== -1 && typeof s === 'number' && typeof e === 'number') {
+      const now = new Date();
+      const nowMins = now.getHours() * 60 + now.getMinutes();
+      let diffDays = (targetIdx - todayIdx + 7) % 7;
+      if (diffDays === 0 && e <= nowMins) diffDays = 7;
+      const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffDays);
+      const pad = n => String(n).padStart(2, '0');
+      const ymd = `${dt.getFullYear()}${pad(dt.getMonth() + 1)}${pad(dt.getDate())}`;
+      const safeE = Math.min(e, 23 * 60 + 59);
+      const startStr = `${ymd}T${pad(Math.floor(s / 60))}${pad(s % 60)}00`;
+      const endStr = `${ymd}T${pad(Math.floor(safeE / 60))}${pad(safeE % 60)}00`;
+      dateQuery = `&dates=${startStr}/${endStr}`;
+    }
+
+    window.open(`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}${dateQuery}&details=${details}`, '_blank');
   }
+
   function fmtSlot(s) { return s.label ? (s.duration_label ? `${s.label} (${s.duration_label})` : s.label) : `${s.day} ${s.start_time}–${s.end_time}`; }
   $('#briefBtn').addEventListener('click', e => {
     const best = W.bestSlots.slice(0, 5), active = W.tasks.filter(t => t.status !== 'Done');
@@ -133,7 +170,7 @@
     const visibleScheds = W.schedules.filter(s => sel.has(s.username));
     const showOwner = users.length > 1;
 
-    let startHr = 8, endHr = 17, pxPerHour = 48;
+    let startHr = 8, endHr = 17, pxPerHour = 54;
     if (visibleScheds.length) {
       const starts = visibleScheds.map(s => t2m(s.start_time)).filter(v => v >= 0);
       const ends = visibleScheds.map(s => t2m(s.end_time)).filter(v => v > 0);
@@ -185,14 +222,17 @@
           const cs = Math.max(rangeStart, ev.s), ce = Math.min(rangeEnd, ev.e);
           if (ce <= cs) return '';
           const top = (cs - rangeStart) * pxPerMin;
-          const height = Math.max(22, (ce - cs) * pxPerMin - 3);
+          const height = Math.max(24, (ce - cs) * pxPerMin - 3);
           const leftPct = (ev.lane / ev.cols) * 100;
           const widthPct = 100 / ev.cols;
-          const compact = height < 34 ? ' compact' : '';
+          const sizeCls = height < 36 ? ' compact' : (height < 56 ? ' mid' : '');
           const c = color(ev.item.username);
+          const parts = splitActivity(ev.item.activity);
           const tip = `${ev.item.activity} (${ev.item.start_time}–${ev.item.end_time}) — ${ev.item.username}`;
-          return `<div class="cal-tl-ev${compact}" style="--c:${c};top:${top + 1}px;height:${height}px;left:calc(${leftPct}% + 3px);width:calc(${widthPct}% - 6px)" title="${esc(tip)}">` +
-            `<b>${esc(ev.item.activity)}</b><span>${ev.item.start_time}–${ev.item.end_time}${showOwner ? ' · ' + esc(ev.item.username) : ''}</span></div>`;
+          return `<div class="cal-tl-ev${sizeCls}" style="--c:${c};top:${top + 1}px;height:${height}px;left:calc(${leftPct}% + 3px);width:calc(${widthPct}% - 6px)" title="${esc(tip)}">` +
+            `<b>${esc(parts.title)}</b>` +
+            (parts.detail ? `<span class="ev-loc">${esc(parts.detail)}</span>` : '') +
+            `<span class="ev-time">${ev.item.start_time}–${ev.item.end_time}${showOwner ? ' · ' + esc(ev.item.username) : ''}</span></div>`;
         }).join('');
 
         h += `<div class="cal-tl-col" style="--hr:${pxPerHour}px">${freeHtml}${evHtml}</div>`;
@@ -218,7 +258,7 @@
   function bindCommon(root) {
     $$('[data-find-common]', root).forEach(b => b.addEventListener('click', findCommon));
     $$('[data-pick]', root).forEach(b => b.addEventListener('click', () => { pick = +b.dataset.pick; renderAll(); }));
-    $$('[data-gcal]', root).forEach(b => b.addEventListener('click', () => { const r = commonFree()[+b.dataset.gcal]; openGoogleCalendar(`${r.day}, ${m2t(r.s)}–${m2t(r.e)}`); }));
+    $$('[data-gcal]', root).forEach(b => b.addEventListener('click', () => { const r = commonFree()[+b.dataset.gcal]; if (r) openGoogleCalendar(r.day, r.s, r.e); }));
   }
   function calendar() {
     const c = commonFree(), pk = pick !== null ? c[pick] : null, total = sel.size;
@@ -245,7 +285,8 @@
     const entries = W.schedules.filter(x => x.day === day && t2m(x.start_time) < e && t2m(x.end_time) > s);
     const busyNames = new Set(entries.map(x => x.username));
     const free = users.filter(u => !busyNames.has(u));
-    const sub = freeWindows(day, new Set(W.members), s, e, 1).map(([a, b]) => `${m2t(a)}–${m2t(b)}`);
+    const subRanges = freeWindows(day, new Set(W.members), s, e, 1);
+    const sub = subRanges.map(([a, b]) => `${m2t(a)}–${m2t(b)}`);
     const label = `${day}, ${m2t(s)}–${m2t(e)}`;
     let h = `<div class="panel"><div class="row sp"><b>${label}</b><button type="button" class="btn o s" data-gcal-slot>Google Calendar</button></div>`;
     if (entries.length && sub.length) h += `<p class="sm" style="margin:8px 0 0">Menit luang untuk semua anggota: ${sub.join(', ')}</p>`;
@@ -256,7 +297,10 @@
       `<form method="post" class="row" style="margin-top:10px"><input type="hidden" name="form_type" value="add_schedule_manual"><input type="hidden" name="day" value="${day}"><input type="hidden" name="start_time" value="${m2t(s)}"><input type="hidden" name="end_time" value="${m2t(e)}">` +
       `<input type="text" name="activity" placeholder="Tandai saya sibuk: nama kegiatan" required style="flex:1;min-width:160px"><button class="btn s">Tandai Sibuk</button></form></div>`;
     $('#slotPanel').innerHTML = h;
-    $('[data-gcal-slot]').addEventListener('click', () => openGoogleCalendar(sub.length && entries.length ? `${day}, ${sub[0]}` : label));
+    $('[data-gcal-slot]').addEventListener('click', () => {
+      if (entries.length && subRanges.length) openGoogleCalendar(day, subRanges[0][0], subRanges[0][1]);
+      else openGoogleCalendar(day, s, e);
+    });
   }
   function renderAll() {
     memberFilter(); teamAvail(); calendar();
