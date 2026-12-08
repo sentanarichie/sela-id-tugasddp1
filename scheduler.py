@@ -1,9 +1,11 @@
 import os
 import json
 import re
+import base64
+import urllib.request
+import urllib.parse
+import urllib.error
 from dotenv import load_dotenv
-from google import genai
-from google.genai import types
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ENV_PATH = os.path.join(BASE_DIR, ".env")
@@ -29,7 +31,21 @@ DAY_MAP = {
 def _get_api_key():
     load_dotenv(ENV_PATH, override=True)
     raw_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
-    return raw_key.strip().strip('"').strip("'")
+    cleaned = raw_key.strip().strip('"').strip("'").strip()
+    if cleaned:
+        return cleaned
+
+    # Fallback jika .env memiliki baris baru di dalam tanda kutip
+    if os.path.exists(ENV_PATH):
+        try:
+            with open(ENV_PATH, "r", encoding="utf-8") as f:
+                content = f.read()
+            match = re.search(r"((?:AQ\.|AIza)[A-Za-z0-9._-]+)", content)
+            if match:
+                return match.group(1).strip()
+        except Exception:
+            pass
+    return ""
 
 
 def normalize_day(day_str):
@@ -138,37 +154,64 @@ def _extract_schedule_list(raw_text):
     return valid_items
 
 
-def _call_gemini_json(api_key, contents):
-    client = genai.Client(api_key=api_key)
+def _call_gemini_json(api_key, prompt, image_bytes=None, mime_type="image/jpeg"):
+    parts = []
+    if image_bytes:
+        parts.append({
+            "inlineData": {
+                "mimeType": mime_type,
+                "data": base64.b64encode(image_bytes).decode("ascii"),
+            }
+        })
+    parts.append({"text": prompt})
+
     last_error = None
+    encoded_key = urllib.parse.quote(api_key, safe="")
+
     for model_name in GEMINI_MODELS:
-        configs = []
-        if "2.5" in model_name and hasattr(types, "ThinkingConfig"):
-            configs.append(
-                types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    temperature=0.1,
-                    thinking_config=types.ThinkingConfig(thinking_budget=0),
-                )
+        gen_configs = []
+        if "2.5" in model_name:
+            gen_configs.append({
+                "responseMimeType": "application/json",
+                "temperature": 0.1,
+                "thinkingConfig": {"thinkingBudget": 0},
+            })
+        gen_configs.append({
+            "responseMimeType": "application/json",
+            "temperature": 0.1,
+        })
+
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={encoded_key}"
+        for gen_cfg in gen_configs:
+            payload = json.dumps({
+                "contents": [{"parts": parts}],
+                "generationConfig": gen_cfg,
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                url,
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
             )
-        configs.append(
-            types.GenerateContentConfig(
-                response_mime_type="application/json",
-                temperature=0.1,
-            )
-        )
-        for cfg in configs:
             try:
-                response = client.models.generate_content(
-                    model=model_name,
-                    contents=contents,
-                    config=cfg,
-                )
-                if response and response.text:
-                    return response.text
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    body = json.loads(resp.read().decode("utf-8"))
+                candidates = body.get("candidates") or []
+                if candidates:
+                    c_parts = candidates[0].get("content", {}).get("parts") or []
+                    text_out = "".join(p.get("text", "") for p in c_parts).strip()
+                    if text_out:
+                        return text_out
+            except urllib.error.HTTPError as e:
+                err_body = e.read().decode("utf-8", errors="ignore")
+                try:
+                    err_msg = json.loads(err_body).get("error", {}).get("message", err_body)
+                except Exception:
+                    err_msg = err_body or str(e)
+                last_error = RuntimeError(f"HTTP {e.code}: {err_msg}")
             except Exception as e:
                 last_error = e
-                continue
+
     if last_error:
         raise last_error
     return "[]"
@@ -293,10 +336,7 @@ def parse_schedule_image_ai(image_bytes, mime_type="image/png"):
     - Jika gambar sama sekali tidak berisi jadwal, kembalikan [].
     """
 
-    raw_json = _call_gemini_json(
-        api_key,
-        [types.Part.from_bytes(data=image_bytes, mime_type=actual_mime), prompt],
-    )
+    raw_json = _call_gemini_json(api_key, prompt, image_bytes=image_bytes, mime_type=actual_mime)
     return _extract_schedule_list(raw_json)
 
 
