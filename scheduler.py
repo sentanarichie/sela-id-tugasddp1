@@ -5,12 +5,15 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
-load_dotenv()
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+ENV_PATH = os.path.join(BASE_DIR, ".env")
+load_dotenv(ENV_PATH)
 
 DAYS = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]
 HOURS = list(range(7, 22))  # 07:00 - 21:00
 DAY_START_MINS = 7 * 60     # 07:00
 DAY_END_MINS = 22 * 60      # 22:00
+GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"]
 
 DAY_MAP = {
     "senin": "Senin", "sen": "Senin", "monday": "Senin", "mon": "Senin",
@@ -23,12 +26,49 @@ DAY_MAP = {
 }
 
 
+def _get_api_key():
+    load_dotenv(ENV_PATH, override=True)
+    raw_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
+    return raw_key.strip().strip('"').strip("'")
+
+
+def normalize_day(day_str):
+    cleaned = re.sub(r"[^a-zA-Z']", "", str(day_str)).lower()
+    return DAY_MAP.get(cleaned, "")
+
+
+def normalize_time(t_str):
+    """Menormalisasi format waktu seperti '8.00', '08:00 WIB', atau '11:50' menjadi 'HH:MM'."""
+    match = re.search(r"(\d{1,2})\s*[:.]\s*(\d{2})", str(t_str).strip())
+    if not match:
+        return ""
+    h, m = int(match.group(1)), int(match.group(2))
+    if 0 <= h <= 23 and 0 <= m <= 59:
+        return f"{h:02d}:{m:02d}"
+    return ""
+
+
+def detect_image_mime(image_bytes, fallback="image/png"):
+    """Mendeteksi MIME type asli dari magic bytes agar unggahan JPEG/WhatsApp tidak ditolak."""
+    if image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if image_bytes.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP":
+        return "image/webp"
+    if fallback == "image/jpg":
+        return "image/jpeg"
+    if fallback and fallback.startswith("image/"):
+        return fallback
+    return "image/jpeg"
+
+
 def time_to_minutes(t_str):
-    try:
-        parts = str(t_str).strip().split(":")
-        return int(parts[0]) * 60 + int(parts[1])
-    except Exception:
+    norm = normalize_time(t_str)
+    if not norm:
         return 0
+    h, m = norm.split(":")
+    return int(h) * 60 + int(m)
 
 
 def minutes_to_time(mins):
@@ -46,14 +86,72 @@ def format_duration(mins):
     return f"{m} menit"
 
 
+def _extract_schedule_list(raw_text):
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", (raw_text or "").strip(), flags=re.MULTILINE)
+    if not cleaned:
+        return []
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError:
+        match = re.search(r"\[[\s\S]*\]", cleaned)
+        if not match:
+            return []
+        data = json.loads(match.group(0))
+
+    if isinstance(data, dict):
+        for val in data.values():
+            if isinstance(val, list):
+                data = val
+                break
+
+    valid_items = []
+    if isinstance(data, list):
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            day = normalize_day(item.get("day", ""))
+            s_time = normalize_time(item.get("start_time", ""))
+            e_time = normalize_time(item.get("end_time", ""))
+            act = str(item.get("activity", "Jadwal")).strip() or "Jadwal"
+            if day in DAYS and s_time and e_time and time_to_minutes(s_time) < time_to_minutes(e_time):
+                valid_items.append({
+                    "day": day,
+                    "start_time": s_time,
+                    "end_time": e_time,
+                    "activity": act,
+                })
+    return valid_items
+
+
+def _call_gemini_json(api_key, contents):
+    client = genai.Client(api_key=api_key)
+    last_error = None
+    for model_name in GEMINI_MODELS:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=0.1,
+                ),
+            )
+            if response and response.text:
+                return response.text
+        except Exception as e:
+            last_error = e
+            continue
+    if last_error:
+        raise last_error
+    return "[]"
+
+
 def parse_schedule_text_ai(raw_text):
-    load_dotenv(override=True)
-    api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    api_key = _get_api_key()
     if not api_key:
         return []
 
     try:
-        client = genai.Client(api_key=api_key)
         prompt = f"""
         Ekstrak semua jadwal atau agenda dari teks berikut.
         Kembalikan HANYA array JSON valid tanpa teks tambahan, dengan format:
@@ -68,29 +166,8 @@ def parse_schedule_text_ai(raw_text):
         Teks:
         {raw_text}
         """
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=prompt,
-            config=types.GenerateContentConfig(response_mime_type="application/json"),
-        )
-        raw_json = re.sub(r"^```(?:json)?\s*|\s*```$", "", response.text.strip(), flags=re.MULTILINE)
-        data = json.loads(raw_json)
-
-        valid_items = []
-        if isinstance(data, list):
-            for item in data:
-                day = str(item.get("day", "")).capitalize()
-                s_time = str(item.get("start_time", "")).strip()
-                e_time = str(item.get("end_time", "")).strip()
-                act = str(item.get("activity", "Kegiatan")).strip() or "Kegiatan"
-                if day in DAYS and time_to_minutes(s_time) < time_to_minutes(e_time):
-                    valid_items.append({
-                        "day": day,
-                        "start_time": s_time,
-                        "end_time": e_time,
-                        "activity": act,
-                    })
-        return valid_items
+        raw_json = _call_gemini_json(api_key, prompt)
+        return _extract_schedule_list(raw_json)
     except Exception as e:
         print(f"[ERROR Ekstrak Teks AI]: {e}")
         return []
@@ -137,14 +214,10 @@ def parse_schedule_text(raw_text):
             if day_match:
                 current_day = DAY_MAP.get(day_match.group(1).lower(), current_day)
 
-            s_raw = time_match.group(1).replace(".", ":")
-            e_raw = time_match.group(2).replace(".", ":")
-            s_parts = s_raw.split(":")
-            e_parts = e_raw.split(":")
-            s_fmt = f"{int(s_parts[0]):02d}:{int(s_parts[1]):02d}"
-            e_fmt = f"{int(e_parts[0]):02d}:{int(e_parts[1]):02d}"
+            s_fmt = normalize_time(time_match.group(1))
+            e_fmt = normalize_time(time_match.group(2))
 
-            if current_day and time_to_minutes(s_fmt) < time_to_minutes(e_fmt):
+            if current_day and s_fmt and e_fmt and time_to_minutes(s_fmt) < time_to_minutes(e_fmt):
                 rem = line[:time_match.start()] + " " + line[time_match.end():]
                 if day_match:
                     rem = day_pattern.sub("", rem, count=1)
@@ -173,56 +246,30 @@ def parse_schedule_text(raw_text):
 
 
 def parse_schedule_image_ai(image_bytes, mime_type="image/png"):
-    load_dotenv(override=True)
-    api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    api_key = _get_api_key()
     if not api_key:
         raise RuntimeError("API Key tidak ditemukan. Pastikan GEMINI_API_KEY sudah diisi di file .env")
 
-    client = genai.Client(api_key=api_key)
+    actual_mime = detect_image_mime(image_bytes, mime_type)
     prompt = """
-    Ekstrak semua jadwal atau agenda dari gambar ini.
+    Ekstrak SELURUH kotak jadwal kuliah atau agenda yang terlihat pada gambar tabel/kalender ini (termasuk blok yang berukuran pendek).
     Kembalikan HANYA array JSON valid tanpa teks tambahan, dengan format persis seperti ini:
     [
-      {"day": "Senin", "start_time": "09:00", "end_time": "10:30", "activity": "Rapat Tim"}
+      {"day": "Senin", "start_time": "08:00", "end_time": "10:30", "activity": "PSD"}
     ]
-    Aturan:
-    - "day" wajib salah satu dari: Senin, Selasa, Rabu, Kamis, Jumat, Sabtu, Minggu.
-    - "start_time" dan "end_time" wajib format 24 jam HH:MM (contoh: 08:00, 14:30).
-    - Jika gambar tidak berisi jadwal, kembalikan [].
+    Aturan wajib:
+    - "day" wajib salah satu dari: Senin, Selasa, Rabu, Kamis, Jumat, Sabtu, Minggu (cocokkan dengan kolom harinya).
+    - "start_time" dan "end_time" wajib format 24 jam HH:MM dengan titik dua (contoh: 08:00, 11:50, 14:40).
+    - Jika teks jam di dalam blok jadwal terpotong atau tidak tertulis, perkirakan jam mulai dan jam selesainya secara akurat dari posisi garis sumbu jam di sisi kiri tabel.
+    - Baca setiap kolom hari dari kiri ke kanan (Senin sampai Minggu) dan pastikan tidak ada blok warna yang terlewat.
+    - Jika gambar sama sekali tidak berisi jadwal, kembalikan [].
     """
 
-    response = client.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=[
-            types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
-            prompt,
-        ],
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json"
-        ),
+    raw_json = _call_gemini_json(
+        api_key,
+        [types.Part.from_bytes(data=image_bytes, mime_type=actual_mime), prompt],
     )
-
-    raw_text = response.text.strip()
-    raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.MULTILINE)
-    data = json.loads(raw_text)
-
-    valid_items = []
-    if isinstance(data, list):
-        for item in data:
-            day = str(item.get("day", "")).capitalize()
-            s_time = str(item.get("start_time", "")).strip()
-            e_time = str(item.get("end_time", "")).strip()
-            act = str(item.get("activity", "Jadwal")).strip()
-            if day in DAYS and time_to_minutes(s_time) < time_to_minutes(e_time):
-                valid_items.append(
-                    {
-                        "day": day,
-                        "start_time": s_time,
-                        "end_time": e_time,
-                        "activity": act,
-                    }
-                )
-    return valid_items
+    return _extract_schedule_list(raw_json)
 
 
 def get_merged_busy_intervals(schedules, day, start_bound=DAY_START_MINS, end_bound=DAY_END_MINS):

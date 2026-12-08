@@ -59,6 +59,42 @@
   }
   const dur = m => { const h = Math.floor(m / 60), r = m % 60; return h && r ? `${h}j ${r}m` : h ? `${h} jam` : `${r} menit`; };
 
+  /* ---------- proportional timeline layout helper ---------- */
+  function layoutDayEvents(items) {
+    const sorted = [...items].sort((a, b) => t2m(a.start_time) - t2m(b.start_time) || t2m(a.end_time) - t2m(b.end_time));
+    const placed = [];
+    const groups = [];
+    let curGroup = [], curMaxEnd = -1;
+
+    sorted.forEach(item => {
+      const s = t2m(item.start_time), e = t2m(item.end_time);
+      if (e <= s) return;
+      if (!curGroup.length || s < curMaxEnd) {
+        curGroup.push({ item, s, e });
+        curMaxEnd = Math.max(curMaxEnd, e);
+      } else {
+        groups.push(curGroup);
+        curGroup = [{ item, s, e }];
+        curMaxEnd = e;
+      }
+    });
+    if (curGroup.length) groups.push(curGroup);
+
+    groups.forEach(g => {
+      const laneEnds = [];
+      const entries = [];
+      g.forEach(ev => {
+        let lane = laneEnds.findIndex(end => end <= ev.s);
+        if (lane === -1) { lane = laneEnds.length; laneEnds.push(ev.e); }
+        else laneEnds[lane] = ev.e;
+        entries.push({ ...ev, lane });
+      });
+      const cols = laneEnds.length;
+      entries.forEach(ev => placed.push({ ...ev, cols }));
+    });
+    return placed;
+  }
+
   /* ---------- Google Calendar + summary (kept from the original UI) ---------- */
   function openGoogleCalendar(label) {
     const title = encodeURIComponent(W.isSolo ? `Sesi Fokus / Belajar — ${W.name}` : `Rapat Tim — ${W.name}`);
@@ -92,29 +128,89 @@
       i.checked ? sel.add(i.dataset.user) : sel.delete(i.dataset.user); pick = null; renderAll();
     }));
   }
+
   function teamAvail() {
     const users = W.members.filter(u => sel.has(u));
+    const visibleScheds = W.schedules.filter(s => sel.has(s.username));
+
+    let rangeStart = 8 * 60, rangeEnd = 16 * 60;
+    let pxPerHour = 28;
+    if (visibleScheds.length) {
+      const starts = visibleScheds.map(s => t2m(s.start_time)).filter(v => v >= 0);
+      const ends = visibleScheds.map(s => t2m(s.end_time)).filter(v => v > 0);
+      rangeStart = Math.max(0, Math.min(8 * 60, Math.floor(Math.min(...starts) / 60) * 60));
+      rangeEnd = Math.min(24 * 60, Math.max(17 * 60, Math.ceil(Math.max(...ends) / 60) * 60));
+      if (rangeEnd <= rangeStart) rangeEnd = Math.min(24 * 60, rangeStart + 120);
+      pxPerHour = users.length > 1 ? 36 : 44;
+    }
+
+    const startHr = Math.floor(rangeStart / 60);
+    const endHr = Math.ceil(rangeEnd / 60);
+    const totalHours = endHr - startHr;
+    const pxPerMin = pxPerHour / 60;
+    const tlHeight = totalHours * pxPerHour;
+
+    let axisHtml = '';
+    for (let hr = startHr; hr <= endHr; hr++) {
+      const y = (hr - startHr) * pxPerHour;
+      axisHtml += `<span class="tl-hr" style="top:${y}px">${String(hr).padStart(2, '0')}:00</span>`;
+    }
+
     let h = `<div class="row sp"><h3>${W.isSolo ? 'Jadwal Saya' : 'Ketersediaan Tim'}</h3><div class="row">` +
       W.members.map(u => `<button type="button" class="chip ${sel.has(u) ? 'on' : ''}" data-chip="${esc(u)}"><i class="dot" style="background:${color(u)}"></i>${esc(u)}</button>`).join('') +
       `<button type="button" class="chip" data-select-all>Semua</button></div></div>`;
     h += `<div class="ta"><div class="tah"></div>` + W.days.map((d, i) => `<div class="tah ${i === todayIdx ? 'today' : ''}">${d.slice(0, 3)}</div>`).join('');
+
     if (commonOn && users.length > 1) {
       h += `<div class="tam"><b class="sm" style="color:var(--okt)">Semua kosong</b></div>`;
       const c = commonFree();
       W.days.forEach(d => { h += `<div class="tac">` + c.map((r, i) => r.day === d ? `<button type="button" class="tb free ${pick === i ? 'sel' : ''}" data-pick="${i}"><b>${m2t(r.s)}–${m2t(r.e)}</b></button>` : '').join('') + `</div>`; });
     }
+
     users.forEach(u => {
-      h += `<div class="tam">${avatar(u)}<div><b class="sm">${esc(u)}${u === W.me ? ' (saya)' : ''}</b></div></div>`;
+      h += `<div class="tam-tl"><div class="tam-user">${avatar(u)}<b class="sm">${esc(u)}${u === W.me ? ' (saya)' : ''}</b></div><div class="tl-axis" style="height:${tlHeight}px">${axisHtml}</div></div>`;
+      const userSet = new Set([u]);
+
       W.days.forEach(d => {
-        h += `<div class="tac">` + W.schedules.filter(s => s.username === u && s.day === d).sort((a, b) => t2m(a.start_time) - t2m(b.start_time))
-          .map(s => `<div class="tb" style="--c:${color(u)}"><b>${esc(s.activity)}</b><span>${s.start_time}–${s.end_time}</span></div>`).join('') + `</div>`;
+        const dayItems = W.schedules.filter(s => s.username === u && s.day === d);
+        const placed = layoutDayEvents(dayItems);
+        const busyIv = merged(d, userSet, rangeStart, rangeEnd);
+
+        let gapHtml = '';
+        for (let i = 0; i < busyIv.length - 1; i++) {
+          const gStart = busyIv[i][1], gEnd = busyIv[i + 1][0];
+          if (gEnd - gStart >= 15) {
+            const top = (gStart - rangeStart) * pxPerMin;
+            const height = (gEnd - gStart) * pxPerMin;
+            const gLabel = `${m2t(gStart)}–${m2t(gEnd)}`;
+            gapHtml += `<div class="tb-gap" style="top:${top + 1}px;height:${Math.max(10, height - 2)}px" title="Jeda kosong ${gLabel} (${dur(gEnd - gStart)})">${height >= 20 ? `<span>${gLabel}</span>` : ''}</div>`;
+          }
+        }
+
+        const evHtml = placed.map(ev => {
+          const clampedS = Math.max(rangeStart, ev.s);
+          const clampedE = Math.min(rangeEnd, ev.e);
+          if (clampedE <= clampedS) return '';
+          const top = (clampedS - rangeStart) * pxPerMin;
+          const rawH = (clampedE - clampedS) * pxPerMin;
+          const height = Math.max(18, rawH - 2);
+          const leftPct = (ev.lane / ev.cols) * 100;
+          const widthPct = 100 / ev.cols;
+          const compact = height < 31 ? ' compact' : '';
+          const tip = `${ev.item.activity} (${ev.item.start_time}–${ev.item.end_time})`;
+          return `<div class="tb tb-abs${compact}" style="--c:${color(u)};top:${top + 1}px;height:${height}px;left:calc(${leftPct}% + 2px);width:calc(${widthPct}% - 4px)" title="${esc(tip)}"><b>${esc(ev.item.activity)}</b><span>${ev.item.start_time}–${ev.item.end_time}</span></div>`;
+        }).join('');
+
+        h += `<div class="tac-tl"><div class="tl-inner" style="height:${tlHeight}px;--hr:${pxPerHour}px">${gapHtml}${evHtml}</div></div>`;
       });
     });
+
     h += `</div>`; if (!users.length) h += `<div class="empty">Pilih minimal satu anggota.</div>`;
     $('#teamAvail').innerHTML = h;
     $$('#teamAvail [data-chip]').forEach(b => b.addEventListener('click', () => { const u = b.dataset.chip; sel.has(u) ? sel.delete(u) : sel.add(u); pick = null; renderAll(); }));
     $$('#teamAvail [data-select-all]').forEach(b => b.addEventListener('click', selectAll));
   }
+
   function commonList() {
     const c = commonFree();
     if (!commonOn) return `<p class="mu sm">Pilih anggota, lalu cari jam ketika semua kosong.</p><button type="button" class="btn w" data-find-common>Cari Waktu Kosong Bersama</button>`;
