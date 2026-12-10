@@ -3,4 +3,4 @@
 Aplikasi web kolaborasi dan penjadwalan pintar berbasis Flask dan SQLite.
 
 - **Live App:** https://sentanarichie.pythonanywhere.com
-- **Video Presentasi:** (akan diisi setelah video selesai diunggah)
+- **Video Presentasi:** https://youtu.be/oOJEQI9dHEM?si=T_vvSGcxvAz0z9NT
